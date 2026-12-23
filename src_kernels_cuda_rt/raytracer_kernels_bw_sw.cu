@@ -183,10 +183,11 @@ namespace
         }
     }
 
-    template<Bool dz_constant, Bool bg_present> __device__
+    template<Bool tod_diffuse, Bool dz_constant, Bool bg_present> __device__
     inline void reset_photon(
             Photon& photon,
             Float* __restrict__ camera_count_direct,
+            Float* __restrict__ camera_count_diffuse,
             Float* __restrict__ camera_shot,
             const Int ij_cam, const int n,
             Random_number_generator<Float>& rng,
@@ -285,6 +286,20 @@ namespace
 
            atomicAdd(&camera_count_direct[ij_cam], weight * trans_sun);
         }
+
+        if (tod_diffuse && photon.direction.z > Float(0.))
+        {
+            const Float trans_dif = transmission_direct_sun<dz_constant, bg_present>(photon,rng,photon.direction,
+                                       k_null_grid,k_ext,
+                                       bg_tau_cum, z_lev_bg, bg_idx,
+                                       kn_grid, kn_grid_d, grid_d,
+                                       grid_size, grid_cells,
+                                       z_lev, kn_z_lev, z_lut, kn_z_lut, lut_dz, lut_size,
+                                       s_min, s_min_bg);
+
+            atomicAdd(&camera_count_diffuse[ij_cam], weight * Float(2.) * trans_dif);
+        }
+
         atomicAdd(&camera_shot[ij_cam], Float(1.));
 
     }
@@ -409,8 +424,8 @@ void ray_tracer_kernel_bw_sw(
 
         Photon photon;
 
-        reset_photon<dz_constant, bg_present>(
-                photon, camera_count_direct, camera_shot,
+        reset_photon<tod_diffuse, dz_constant, bg_present>(
+                photon, camera_count_direct, camera_count_diffuse, camera_shot,
                 ij_cam, n, rng, sun_direction,
                 k_null_grid, k_ext,
                 kn_grid, kn_grid_d, grid_d,
