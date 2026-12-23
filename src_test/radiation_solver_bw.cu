@@ -779,21 +779,6 @@ Float Planck(Float wv)
 }
 
 
-Float Planck_integrator(
-        const Float wv1, const Float wv2)
-{
-    const int n = 100;
-    const Float dwv = (wv2-wv1)/Float(n);
-    Float sum = 0;
-    for (int i=0; i<n; ++i)
-    {
-        const Float wv = (wv1 + i*dwv)*1e-9;
-        sum += Planck(wv) * dwv;
-    }
-    return sum * Float(1e-9);
-}
-
-
 // Following bodhaine 1999: https://doi.org/10.1175/1520-0426(1999)016%3C1854:ORODC%3E2.0.CO;2
 Float rayleigh_mean(
     const Float wv1, const Float wv2)
@@ -1122,18 +1107,14 @@ void Radiation_solver_bw_shortwave::solve_gpu_xyz(
             const Float wv2 = 1. / band_limits_wn({1,band}) * Float(1.e7);
             const Float dwv = (wv2-wv1)/Float(nwv);
 
-            //
-            const Float total_planck = Planck_integrator(wv1,wv2);
-
             for (int iwv=0; iwv<nwv; ++iwv)
             {
                 const Float wv1_sub = wv1 + iwv*dwv;
                 const Float wv2_sub = wv1 + (iwv+1)*dwv;
-                const Float local_planck = Planck_integrator(wv1_sub,wv2_sub);
 
                 // use RRTMGPs scattering coefficients if solving per band instead of subbands
                 const Float rayleigh = (nwv==1) ? 0 : rayleigh_mean(wv1_sub, wv2_sub);
-                const Float toa_factor = local_planck / total_planck * Float(1.)/solar_source_band;
+                const Float toa_factor = Float(1.)/solar_source_band;
 
                 // XYZ factors
                 Array<Float,1> xyz_factor({3});
