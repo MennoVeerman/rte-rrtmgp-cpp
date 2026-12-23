@@ -212,7 +212,7 @@ void solve_radiation(int argc, char** argv)
     // compute and output plane parallel 1D fluxes (two-stream or no-scattering solution)
     const bool switch_lw_plane_parallel   = get_ini_value<bool>(settings, "longwave", "plane_parallel", true);
     // enable scattering in longwave solver (only possible in ray tracer executable)
-    const bool switch_lw_scattering       = get_ini_value<bool>(settings, "longwave", "scattering", false);
+    const bool switch_lw_scattering       = get_ini_value<bool>(settings, "longwave", "scattering", true);
     // solve ray tracer in independent column mode
     bool switch_lw_independent_column     = get_ini_value<bool>(settings, "longwave", "rt_independent_column", false);
     // only solve a single g-point and also output optical properties for that g-point. Defaults to -1 (broadband)
