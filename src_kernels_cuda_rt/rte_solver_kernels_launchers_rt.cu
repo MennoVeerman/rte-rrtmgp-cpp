@@ -566,6 +566,7 @@ namespace Rte_solver_kernels_cuda_rt
         Tools_gpu::free_gpu(source_up);
         Tools_gpu::free_gpu(source_dn);
         Tools_gpu::free_gpu(source_sfc);
+        Tools_gpu::free_gpu(albedo_sfc);
         Tools_gpu::free_gpu(albedo);
         Tools_gpu::free_gpu(src);
         Tools_gpu::free_gpu(denom);

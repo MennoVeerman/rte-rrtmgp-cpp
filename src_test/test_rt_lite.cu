@@ -28,6 +28,7 @@
 #include "raytracer_sw.h"
 #include "raytracer_lw.h"
 #include "raytracer_bw_sw.h"
+#include "raytracer_bw_lw.h"
 #include "raytracer_vertical_grid.h"
 #include "types.h"
 #include "rte_solver_kernels_cuda_rt.h"
@@ -104,8 +105,12 @@ void solve_radiation(int argc, char** argv)
     // minimum ratio between the lowest gaseous mean free path and the horizontal grid spacing at which ray tracer is still used. Set to 0. to use ray tracer for all g-points
     const Float min_mfp_grid_ratio    = get_ini_value<Float>(settings, "longwave", "min_mfp_grid_ratio", Float(1.0));
 
-    //// Backward (shortwave only) ////
+    //// Backward ////
     const bool switch_bw_raytracing         = get_ini_value<bool>(settings, "backward", "bw_raytracing", true);
+
+    // backward ray tracing of shortwave and/or longwave radiances (only if bw_raytracing is enabled)
+    const bool switch_bw_shortwave          = switch_bw_raytracing && get_ini_value<bool>(settings, "backward", "shortwave", true);
+    const bool switch_bw_longwave           = switch_bw_raytracing && get_ini_value<bool>(settings, "backward", "longwave", true);
 
     // read surface type from land_use_map variable and compute spectral albedo
     const bool switch_lu_albedo             = get_ini_value<bool>(settings, "backward", "lu_albedo", false);
@@ -223,7 +228,7 @@ void solve_radiation(int argc, char** argv)
     Array<Float,2> sw_tau_cld, sw_ssa_cld, sw_asy_cld;
     Array<Float,2> sw_tau_aer, sw_ssa_aer, sw_asy_aer;
 
-    if (switch_shortwave)
+    if (switch_shortwave || switch_bw_shortwave)
     {
         sw_tau_tot.set_dims({ncol, nlay});
         sw_ssa_tot.set_dims({ncol, nlay});
@@ -254,7 +259,7 @@ void solve_radiation(int argc, char** argv)
     Array<Float,2> source_lay, source_lev;
     Array<Float,1> source_sfc;
 
-    if (switch_longwave)
+    if (switch_longwave || switch_bw_longwave)
     {
         lw_tau_tot.set_dims({ncol, nlay});
         lw_ssa_tot.set_dims({ncol, nlay});
@@ -284,7 +289,7 @@ void solve_radiation(int argc, char** argv)
         source_lay = std::move(input_nc.get_variable<Float>("source_lay", {nlay, ny, nx}));
         source_sfc = std::move(input_nc.get_variable<Float>("source_sfc", {ny, nx}));
 
-        // Level sources: used by the plane-parallel solver and the ray tracer (source linear in z between levels).
+        // Level sources: used by the plane-parallel solver and the ray tracers (source linear in z between levels).
         source_lev.set_dims({ncol, nlev});
         source_lev = std::move(input_nc.get_variable<Float>("source_lev", {nlev, ny, nx}));
     }
@@ -299,7 +304,7 @@ void solve_radiation(int argc, char** argv)
     Array<Float,2> lw_inc_flux;
     Array<Float,2> emis_sfc;
 
-    if (switch_shortwave || switch_bw_raytracing)
+    if (switch_shortwave || switch_bw_shortwave)
     {
         alb_sfc.set_dims({nx, ny});
         alb_sfc = input_nc.get_variable<Float>("alb_sfc", {ny, nx});
@@ -324,7 +329,7 @@ void solve_radiation(int argc, char** argv)
 
     }
 
-    if (switch_longwave)
+    if (switch_longwave || switch_bw_longwave)
     {
         emis_sfc.set_dims({nx, ny});
         emis_sfc = std::move(input_nc.get_variable<Float>("emis_sfc", {ny, nx}));
@@ -777,8 +782,8 @@ void solve_radiation(int argc, char** argv)
         }
     }
 
-    ////// backward solver
-    if (switch_bw_raytracing)
+    ////// backward shortwave solver
+    if (switch_bw_shortwave)
     {
         Raytracer_bw_sw raytracer_bw_sw;
         raytracer_bw_sw.set_rng_seed(get_ini_value<Int>(settings, "backward", "sw_rng_seed", Int(0)));
@@ -845,10 +850,78 @@ void solve_radiation(int argc, char** argv)
         // Store the output.
         Status::print_message("Storing the bw raytracer output.");
 
-        auto nc_radiance = output_nc.add_variable<Float>("radiance" , {"py", "px"});
+        auto nc_radiance = nc_grp_backward.add_variable<Float>("sw_radiance" , {"py", "px"});
 
         nc_radiance.insert(radiance_c  .v(), {0, 0});
     }
+
+    ////// backward longwave solver
+    if (switch_bw_longwave)
+    {
+        Raytracer_bw_lw raytracer_bw_lw;
+        raytracer_bw_lw.set_rng_seed(get_ini_value<Int>(settings, "backward", "lw_rng_seed", Int(0)));
+        const Vector<int> grid_cells = {nx, ny, n_z_in};
+
+        Array_gpu<Float,1> z_lev_g(z_lev);
+        Array_gpu<Float,2> lw_radiance({camera.nx, camera.ny});
+
+        // Solve the radiation.
+        Status::print_message("Starting the backward longwave raytracer!!");
+
+        cudaDeviceSynchronize();
+        cudaEvent_t start;
+        cudaEvent_t stop;
+        cudaEventCreate(&start);
+        cudaEventCreate(&stop);
+
+        cudaEventRecord(start, 0);
+
+        raytracer_bw_lw.trace_rays(
+                0,
+                bw_photons_per_pixel, nlay,
+                grid_cells, grid_d, kn_grid,
+                z_lev_g,
+                vgrid.kn_z_lev,
+                vgrid.z_lut,
+                vgrid.kn_z_lut,
+                vgrid.lut_dz,
+                vgrid.zsize,
+                lw_tau_tot_g,
+                lw_ssa_tot_g,
+                lw_tau_cld_g,
+                lw_ssa_cld_g,
+                lw_asy_cld_g,
+                lw_tau_aer_g,
+                lw_ssa_aer_g,
+                lw_asy_aer_g,
+                source_lev_g,
+                source_sfc_g,
+                emis_sfc_g,
+                lw_inc_flux({1,1}),
+                camera,
+                lw_radiance);
+
+        cudaEventRecord(stop, 0);
+        cudaEventSynchronize(stop);
+        float duration = 0.f;
+        cudaEventElapsedTime(&duration, start, stop);
+
+        cudaEventDestroy(start);
+        cudaEventDestroy(stop);
+
+        Status::print_message("Duration bw longwave raytracer: " + std::to_string(duration) + " (ms)");
+
+        // output arrays to cpu
+        Array<Float,2> lw_radiance_c(lw_radiance);
+
+        // Store the output.
+        Status::print_message("Storing the bw longwave raytracer output.");
+
+        auto nc_lw_radiance = nc_grp_backward.add_variable<Float>("lw_radiance" , {"py", "px"});
+
+        nc_lw_radiance.insert(lw_radiance_c  .v(), {0, 0});
+    }
+
     Status::print_message("###### Finished raytracing ######");
 }
 
